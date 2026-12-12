@@ -45,18 +45,17 @@ function FlyTo({ focus }: { focus: MapFocus }) {
 const RADIUS = { CRITICAL: 11, HIGH: 9, MEDIUM: 8, LOW: 7 } as const;
 
 export default function LiveMap({ reports, pin, focus, selectedId, dark, now, onPick, onSelect }: Props) {
-  const tiles = dark
-    ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-    : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+  // OpenStreetMap's public tile server needs no API key. For heavy traffic, switch to a hosted provider.
+  const tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
   return (
     <MapContainer center={[focus.lat, focus.lon]} zoom={13} scrollWheelZoom className="h-full min-h-[420px] w-full">
       <TileLayer
         key={dark ? 'dark' : 'light'}
         url={tiles}
-        subdomains="abcd"
         maxZoom={19}
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        className={dark ? 'dark-tiles' : undefined}
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       />
       <ClickToPlace onPick={onPick} />
       <FlyTo focus={focus} />

@@ -203,7 +203,7 @@ export default function Home() {
 
       {isDemo && (
         <div className="border-b border-line bg-caution/25">
-          <p className="mx-auto max-w-[1320px] px-5 py-2.5 text-[14px] sm:px-8">
+          <p className="mx-auto max-w-[1640px] px-5 py-2.5 text-[14px] sm:px-8">
             <strong>Sample data.</strong>{' '}
             {isSupabaseConfigured
               ? 'The ledger is empty, so these invented reports show how the product looks. Send the first real report below and they disappear.'
@@ -214,9 +214,9 @@ export default function Home() {
 
       <main>
         <section className="border-b border-line">
-          <div className="mx-auto grid max-w-[1320px] items-end gap-10 px-5 py-12 sm:px-8 lg:grid-cols-12 lg:py-16">
+          <div className="mx-auto grid max-w-[1640px] items-end gap-10 px-5 py-12 sm:px-8 lg:grid-cols-12 lg:py-16">
             <div className="lg:col-span-7">
-              <h1 className="font-display text-[clamp(2.5rem,5.6vw,4.6rem)] font-extrabold leading-[0.98]">
+              <h1 className="font-display text-[clamp(2.4rem,5vw,4.3rem)] font-extrabold leading-[0.98]">
                 Every report starts a public clock.
               </h1>
               <p className="mt-6 max-w-[54ch] text-lg text-muted">
@@ -257,7 +257,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="report" className="mx-auto max-w-[1320px] px-5 pt-14 sm:px-8">
+        <section id="report" className="mx-auto max-w-[1640px] px-5 pt-14 sm:px-8">
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <ReportPanel lat={pin.lat} lon={pin.lon} onLocate={onLocate} onResult={onResult} />
@@ -308,7 +308,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="ledger" className="mx-auto max-w-[1320px] px-5 pt-24 sm:px-8">
+        <section id="ledger" className="mx-auto max-w-[1640px] px-5 pt-24 sm:px-8">
           <Ledger
             reports={reports}
             visible={visible}
@@ -324,7 +324,7 @@ export default function Home() {
           />
         </section>
 
-        <section id="accountability" className="mx-auto max-w-[1320px] px-5 pt-24 sm:px-8">
+        <section id="accountability" className="mx-auto max-w-[1640px] px-5 pt-24 sm:px-8">
           <Accountability reports={reports} now={now} />
         </section>
       </main>
