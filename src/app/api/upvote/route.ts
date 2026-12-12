@@ -1,39 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { getServerClient } from '@/lib/supabase-server';
+import { addSupport } from '@/lib/support';
+import { clientIp, rateLimit } from '@/lib/rate-limit';
+
+export const dynamic = 'force-dynamic';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: NextRequest) {
+  const ip = clientIp(req.headers);
+  const limit = rateLimit(`support:${ip}`, 30, 60 * 1000);
+  if (!limit.ok) {
+    return NextResponse.json({ error: 'Slow down a little and try again.' }, { status: 429 });
+  }
+
   try {
     const { id } = await req.json();
-    if (!id) {
-      return NextResponse.json({ error: 'Missing grievance ID' }, { status: 400 });
+    if (typeof id !== 'string' || !UUID.test(id)) {
+      return NextResponse.json({ error: 'Missing or invalid report id.' }, { status: 400 });
     }
-
-    const { data: existing, error: fetchErr } = await supabase
-      .from('grievances')
-      .select('upvotes')
-      .eq('id', id)
-      .single();
-
-    if (fetchErr || !existing) {
-      return NextResponse.json({ error: 'Grievance not found' }, { status: 404 });
-    }
-
-    const newUpvotes = (existing.upvotes || 1) + 1;
-
-    const { data: updated, error: updateErr } = await supabase
-      .from('grievances')
-      .update({ upvotes: newUpvotes })
-      .eq('id', id)
-      .select()
-      .single();
-
-    if (updateErr) {
-      return NextResponse.json({ error: updateErr.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ grievance: updated });
+    const deviceId = (req.headers.get('x-device-id') || '').slice(0, 80);
+    const result = await addSupport(getServerClient(), id, deviceId || ip);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ grievance: result.grievance, counted: result.counted });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Upvote error';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Could not add your support.' }, { status: 500 });
   }
 }

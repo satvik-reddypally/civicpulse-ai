@@ -22,11 +22,24 @@ export interface AirQualityTelemetry {
   fetched_at?: string;
 }
 
+export interface ScoreBreakdown {
+  severity_points: number;
+  proximity_points: number;
+  weather_points: number;
+  total: number;
+}
+
 export interface LiveEnrichmentContext {
   address_display?: string;
   nearby_critical_infrastructure: string[];
   weather: WeatherTelemetry;
   air_quality: AirQualityTelemetry;
+  /** Added by the triage pipeline; older records may not have these. */
+  nearby_places?: NearbyPlace[];
+  score_breakdown?: ScoreBreakdown;
+  severity_score?: number;
+  severity_reasoning?: string;
+  charter_id?: string;
 }
 
 export interface AgentTraceStep {
@@ -90,6 +103,8 @@ export interface GrievanceRecord {
   address_display: string;
   upvotes: number;
   status?: string;
+  resolution_note?: string | null;
+  resolved_at?: string | null;
   live_weather_context: LiveEnrichmentContext;
   agent_execution_trace: AgentTraceStep[];
 }

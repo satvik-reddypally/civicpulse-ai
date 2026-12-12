@@ -1,43 +1,171 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Public+Sans:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  Design tokens. The look borrows from Indian road signage: signboard blue, caution yellow,
+  asphalt ink on a cool chalk ground. The one memorable element is the SLA clock, whose
+  overdue state is drawn with hazard stripes.
+*/
+:root {
+  --paper: #eef1ec;
+  --surface: #ffffff;
+  --raised: #f6f7f3;
+  --ink: #1b222a;
+  --muted: #566170;
+  --line: #d3d9d0;
+  --sign: #0b4f9c;
+  --sign-deep: #083a73;
+  --on-sign: #ffffff;
+  --caution: #f5b800;
+  --on-caution: #1b222a;
+  --ok: #1c7c54;
+  --danger: #c62f2f;
+  --warn: #a85f00;
+  --focus: #0b4f9c;
+}
+
+.dark {
+  --paper: #12161b;
+  --surface: #1a2027;
+  --raised: #212831;
+  --ink: #e9ece7;
+  --muted: #9ba6b1;
+  --line: #2d3641;
+  --sign: #5aa2ee;
+  --sign-deep: #0c3a72;
+  --on-sign: #0a1522;
+  --ok: #46b585;
+  --danger: #f07575;
+  --warn: #f0a440;
+  --focus: #f5b800;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-sign: var(--sign);
+  --color-sign-deep: var(--sign-deep);
+  --color-on-sign: var(--on-sign);
+  --color-caution: var(--caution);
+  --color-on-caution: var(--on-caution);
+  --color-ok: var(--ok);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --font-display: 'Archivo', 'Arial Narrow', 'Helvetica Neue', sans-serif;
+  --font-sans: 'Public Sans', 'Noto Sans', 'Segoe UI', system-ui, sans-serif;
+}
 
 * {
   box-sizing: border-box;
 }
 
-html,
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
 body {
-  width: 100%;
-  min-height: 100vh;
   margin: 0;
-  padding: 0;
-  overflow-x: hidden;
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
   font-size: 16px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-code, pre, .font-mono {
-  font-family: 'JetBrains Mono', monospace;
+.font-display {
+  font-stretch: 88%;
+  letter-spacing: -0.015em;
 }
 
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--caution);
+  color: var(--on-caution);
+}
+
+/* Overdue clock fill and any other "past the line" marking. */
+.hazard {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--danger) 0 7px,
+    color-mix(in srgb, var(--danger) 35%, transparent) 7px 14px
+  );
+}
+
+/* Indeterminate progress bar shown while the AI agent works. */
+.working-bar {
+  background-image: repeating-linear-gradient(135deg, var(--caution) 0 10px, var(--on-caution) 10px 20px);
+  background-size: 28px 100%;
+  animation: working 0.9s linear infinite;
+}
+
+@keyframes working {
+  to {
+    background-position: 28px 0;
+  }
+}
+
+.drawer-in {
+  animation: drawer-in 0.22s ease-out;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .working-bar,
+  .drawer-in {
+    animation: none;
+  }
+}
+
+/* Leaflet */
 .leaflet-container {
-  width: 100% !important;
-  height: 100% !important;
-  border-radius: 1rem;
-  z-index: 10;
+  font-family: var(--font-sans);
+  background: var(--raised);
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+.leaflet-tooltip {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 3px;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.5);
-  border-radius: 9999px;
+
+.report-pin {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--caution);
+  border: 4px solid #1b222a;
+  box-shadow: 0 0 0 5px rgba(245, 184, 0, 0.35);
+  cursor: grab;
 }

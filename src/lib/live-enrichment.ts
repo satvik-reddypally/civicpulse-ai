@@ -1,4 +1,4 @@
-import { GovApiData, LiveWeatherData, NearbyPlace } from '@/types/grievance';
+import { GovApiData, LiveWeatherData, NearbyPlace, ScoreBreakdown } from '@/types/grievance';
 
 export interface ReverseGeocodeResult {
   address: string;
@@ -8,7 +8,7 @@ export interface ReverseGeocodeResult {
 }
 
 // Nominatim / Overpass require a real, identifying User-Agent (placeholder emails get blocked with 403).
-const UA = 'CivicPulseAI/1.0 (+https://civicpulse-ai-ivory.vercel.app)';
+const UA = 'CivicPulseAI/1.0 (+https://civicpulse-ai-tau.vercel.app)';
 const TIMEOUT_MS = 7000;
 
 async function fetchJson(url: string, init: RequestInit = {}): Promise<any> {
@@ -257,26 +257,35 @@ export async function fetchLiveGovData(stateName: string, cityName: string): Pro
 }
 
 /**
- * 5. Deterministic Hybrid Urgency Score (0-100)
+ * 5. Deterministic hybrid urgency score (0-100). Every point is attributable, so the UI can show
+ *    exactly why a report ranks where it does.
  */
 export function computeHybridUrgencyScore(
   aiSeverityScore: number,
   nearbyCriticalCount: number,
   weather: LiveWeatherData
-): { urgency_score: number; priority_level: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' } {
-  const basePoints = Math.min(10, Math.max(1, aiSeverityScore)) * 7;
-  const proximityBoost = Math.min(18, nearbyCriticalCount * 6);
+): {
+  urgency_score: number;
+  priority_level: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  breakdown: ScoreBreakdown;
+} {
+  const severity_points = Math.min(10, Math.max(1, aiSeverityScore)) * 7;
+  const proximity_points = Math.min(18, nearbyCriticalCount * 6);
 
-  let weatherBoost = 0;
-  if (weather.is_raining || Number(weather.precipitation_mm) > 0) weatherBoost += 10;
-  if (Number(weather.wind_speed_kmh ?? 0) > 30) weatherBoost += 2;
+  let weather_points = 0;
+  if (weather.is_raining || Number(weather.precipitation_mm) > 0) weather_points += 10;
+  if (Number(weather.wind_speed_kmh ?? 0) > 30) weather_points += 2;
 
-  const totalScore = Math.min(100, Math.round(basePoints + proximityBoost + weatherBoost));
+  const total = Math.min(100, Math.round(severity_points + proximity_points + weather_points));
 
   let priority_level: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' = 'LOW';
-  if (totalScore >= 80) priority_level = 'CRITICAL';
-  else if (totalScore >= 60) priority_level = 'HIGH';
-  else if (totalScore >= 35) priority_level = 'MEDIUM';
+  if (total >= 80) priority_level = 'CRITICAL';
+  else if (total >= 60) priority_level = 'HIGH';
+  else if (total >= 35) priority_level = 'MEDIUM';
 
-  return { urgency_score: totalScore, priority_level };
+  return {
+    urgency_score: total,
+    priority_level,
+    breakdown: { severity_points, proximity_points, weather_points, total },
+  };
 }
