@@ -1,63 +1,74 @@
--- Enable UUID extension
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+-- CivicPulse AI: fresh-install schema.
+-- Run once in Supabase -> SQL Editor on a NEW project. For an existing project use
+-- supabase/migrations/001_harden_existing.sql instead.
+--
+-- Security model: the public (anon key) can only READ. Every write (new report, support, status
+-- change) goes through the Next.js API routes, which use the service-role key.
 
--- 1. Create the live grievances table
-CREATE TABLE IF NOT EXISTS public.grievances (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    title TEXT NOT NULL,
-    description TEXT NOT NULL,
-    regional_language TEXT NOT NULL DEFAULT 'Hindi',
-    regional_summary TEXT NOT NULL,
-    legal_notice_draft TEXT NOT NULL,
-    category TEXT NOT NULL,
-    department TEXT NOT NULL,
-    sla_hours INTEGER NOT NULL DEFAULT 48,
-    ai_severity_score INTEGER NOT NULL CHECK (ai_severity_score BETWEEN 1 AND 10),
-    urgency_score INTEGER NOT NULL CHECK (urgency_score BETWEEN 0 AND 100),
-    priority_level TEXT NOT NULL CHECK (priority_level IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
-    latitude DOUBLE PRECISION NOT NULL,
-    longitude DOUBLE PRECISION NOT NULL,
-    address TEXT NOT NULL,
-    city TEXT NOT NULL,
-    state TEXT NOT NULL,
-    nearby_critical_places_count INTEGER NOT NULL DEFAULT 0,
-    nearby_places_list JSONB NOT NULL DEFAULT '[]'::jsonb,
-    live_weather_data JSONB NOT NULL DEFAULT '{}'::jsonb,
-    gov_api_data JSONB NOT NULL DEFAULT '{}'::jsonb,
-    agent_execution_logs JSONB NOT NULL DEFAULT '[]'::jsonb,
-    image_url TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'IN_PROGRESS', 'RESOLVED')),
-    upvotes INTEGER NOT NULL DEFAULT 1
+create table if not exists public.grievances (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  title text not null,
+  category text not null,
+  responsible_department text not null,
+  priority_level text not null check (priority_level in ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
+  urgency_score integer not null default 0 check (urgency_score between 0 and 100),
+  statutory_sla_hours integer not null default 48 check (statutory_sla_hours > 0),
+  ai_summary text,
+  citizen_note text,
+  citizen_language text,
+  regional_citizen_explainer text,
+  formal_legal_notice text,
+  image_url text,
+  latitude double precision not null check (latitude between -90 and 90),
+  longitude double precision not null check (longitude between -180 and 180),
+  address_display text,
+  upvotes integer not null default 1,
+  status text not null default 'OPEN' check (status in ('OPEN', 'IN_PROGRESS', 'RESOLVED')),
+  resolution_note text,
+  resolved_at timestamptz,
+  live_weather_context jsonb not null default '{}'::jsonb,
+  agent_execution_trace jsonb not null default '[]'::jsonb
 );
 
--- 2. Enable Row Level Security (RLS) with open public access for hackathon transparency
-ALTER TABLE public.grievances ENABLE ROW LEVEL SECURITY;
+create index if not exists grievances_status_idx on public.grievances (status);
+create index if not exists grievances_geo_idx on public.grievances (latitude, longitude);
+create index if not exists grievances_created_idx on public.grievances (created_at desc);
 
-DROP POLICY IF EXISTS "Allow public read access" ON public.grievances;
-CREATE POLICY "Allow public read access" ON public.grievances
-    FOR SELECT USING (true);
+-- One supporter, one vote. voter_hash is a salted hash of an anonymous device id; no personal data.
+create table if not exists public.grievance_votes (
+  grievance_id uuid not null references public.grievances (id) on delete cascade,
+  voter_hash text not null,
+  created_at timestamptz not null default now(),
+  primary key (grievance_id, voter_hash)
+);
 
-DROP POLICY IF EXISTS "Allow public insert access" ON public.grievances;
-CREATE POLICY "Allow public insert access" ON public.grievances
-    FOR INSERT WITH CHECK (true);
+create or replace function public.increment_upvotes(gid uuid)
+returns integer
+language sql
+security definer
+set search_path = public
+as $$
+  update public.grievances set upvotes = upvotes + 1 where id = gid returning upvotes;
+$$;
+revoke all on function public.increment_upvotes(uuid) from public, anon, authenticated;
 
-DROP POLICY IF EXISTS "Allow public update access" ON public.grievances;
-CREATE POLICY "Allow public update access" ON public.grievances
-    FOR UPDATE USING (true);
+alter table public.grievances enable row level security;
+alter table public.grievance_votes enable row level security;
 
--- 3. Enable Realtime on grievances table
-ALTER PUBLICATION supabase_realtime ADD TABLE public.grievances;
+drop policy if exists "Public read" on public.grievances;
+create policy "Public read" on public.grievances for select using (true);
+-- No insert/update/delete policies: the service-role key bypasses RLS, the anon key cannot write.
 
--- 4. Create Storage Bucket for Civic Evidence Images
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('civic-evidence', 'civic-evidence', true)
-ON CONFLICT (id) DO NOTHING;
+do $$ begin
+  alter publication supabase_realtime add table public.grievances;
+exception when others then null;
+end $$;
 
-DROP POLICY IF EXISTS "Public Read Civic Evidence" ON storage.objects;
-CREATE POLICY "Public Read Civic Evidence" ON storage.objects
-    FOR SELECT USING (bucket_id = 'civic-evidence');
+-- Evidence photos: anyone can view, only the server can upload.
+insert into storage.buckets (id, name, public)
+values ('civic-evidence', 'civic-evidence', true)
+on conflict (id) do update set public = true;
 
-DROP POLICY IF EXISTS "Public Upload Civic Evidence" ON storage.objects;
-CREATE POLICY "Public Upload Civic Evidence" ON storage.objects
-    FOR INSERT WITH CHECK (bucket_id = 'civic-evidence');
+drop policy if exists "Public Read Civic Evidence" on storage.objects;
+create policy "Public Read Civic Evidence" on storage.objects for select using (bucket_id = 'civic-evidence');

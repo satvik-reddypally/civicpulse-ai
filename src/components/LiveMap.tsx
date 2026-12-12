@@ -1,125 +1,116 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import {
-  MapContainer,
-  TileLayer,
-  Marker,
-  Popup,
-  CircleMarker,
-  useMapEvents,
-  useMap,
-} from 'react-leaflet';
+import { useEffect } from 'react';
+import { CircleMarker, MapContainer, Marker, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { GrievanceRecord } from '@/types/grievance';
+import type { GrievanceRecord } from '@/types/grievance';
+import { getSla, normalizeStatus, PRIORITY_META, priorityOf } from '@/lib/format';
 
-const defaultIcon = L.icon({
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41],
-});
-
-export interface LiveMapProps {
-  grievances: GrievanceRecord[];
-  selectedLat: number;
-  selectedLon: number;
-  onSelectLocation: (lat: number, lon: number) => void;
+export interface MapFocus {
+  lat: number;
+  lon: number;
+  zoom?: number;
+  nonce: number;
 }
 
-function LocationPicker({
-  onSelectLocation,
-}: {
-  onSelectLocation: (lat: number, lon: number) => void;
-}) {
-  useMapEvents({
-    click(e) {
-      onSelectLocation(e.latlng.lat, e.latlng.lng);
-    },
-  });
+interface Props {
+  reports: GrievanceRecord[];
+  pin: { lat: number; lon: number };
+  focus: MapFocus;
+  selectedId: string | null;
+  dark: boolean;
+  now: number;
+  onPick: (lat: number, lon: number) => void;
+  onSelect: (id: string) => void;
+}
+
+const pinIcon = L.divIcon({ className: '', html: '<div class="report-pin"></div>', iconSize: [26, 26], iconAnchor: [13, 13] });
+
+function ClickToPlace({ onPick }: { onPick: (lat: number, lon: number) => void }) {
+  useMapEvents({ click: (e) => onPick(e.latlng.lat, e.latlng.lng) });
   return null;
 }
 
-function MapRecenter({ lat, lon }: { lat: number; lon: number }) {
+function FlyTo({ focus }: { focus: MapFocus }) {
   const map = useMap();
   useEffect(() => {
-    map.setView([lat, lon], map.getZoom(), { animate: true });
-  }, [lat, lon, map]);
+    map.flyTo([focus.lat, focus.lon], focus.zoom ?? Math.max(map.getZoom(), 14), { duration: 0.7 });
+    // Only a new nonce should move the camera, not every re-render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus.nonce]);
   return null;
 }
 
-export default function LiveMap({
-  grievances,
-  selectedLat,
-  selectedLon,
-  onSelectLocation,
-}: LiveMapProps) {
-  const getMarkerColor = (priority: string) => {
-    switch (priority) {
-      case 'CRITICAL':
-        return '#dc2626';
-      case 'HIGH':
-        return '#f97316';
-      case 'MEDIUM':
-        return '#eab308';
-      default:
-        return '#0d9488';
-    }
-  };
+const RADIUS = { CRITICAL: 11, HIGH: 9, MEDIUM: 8, LOW: 7 } as const;
+
+export default function LiveMap({ reports, pin, focus, selectedId, dark, now, onPick, onSelect }: Props) {
+  const tiles = dark
+    ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+    : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 
   return (
-    <MapContainer
-      center={[selectedLat, selectedLon]}
-      zoom={13}
-      scrollWheelZoom={true}
-      className="w-full h-full min-h-[560px] z-10"
-    >
+    <MapContainer center={[focus.lat, focus.lon]} zoom={13} scrollWheelZoom className="h-full min-h-[420px] w-full">
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        key={dark ? 'dark' : 'light'}
+        url={tiles}
+        subdomains="abcd"
+        maxZoom={19}
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
       />
-      <LocationPicker onSelectLocation={onSelectLocation} />
-      <MapRecenter lat={selectedLat} lon={selectedLon} />
+      <ClickToPlace onPick={onPick} />
+      <FlyTo focus={focus} />
 
-      <Marker position={[selectedLat, selectedLon]} icon={defaultIcon}>
-        <Popup>
-          <div className="text-xs font-bold text-slate-900">Selected Hazard Pin</div>
-          <div className="text-[11px] text-slate-600 font-mono">
-            {selectedLat.toFixed(5)}, {selectedLon.toFixed(5)}
-          </div>
-        </Popup>
+      {reports.map((g) => {
+        const status = normalizeStatus(g.status);
+        const p = priorityOf(g);
+        const overdue = status !== 'RESOLVED' && getSla(g, now).state === 'overdue';
+        const resolved = status === 'RESOLVED';
+        const color = resolved ? '#1c7c54' : PRIORITY_META[p].color;
+        const selected = g.id === selectedId;
+        const center: [number, number] = [g.latitude, g.longitude];
+        return (
+          <span key={g.id}>
+            {overdue && (
+              <CircleMarker
+                center={center}
+                radius={RADIUS[p] + 6}
+                interactive={false}
+                pathOptions={{ color: '#c62f2f', weight: 2, dashArray: '3 4', fill: false }}
+              />
+            )}
+            <CircleMarker
+              center={center}
+              radius={(resolved ? 6 : RADIUS[p]) + (selected ? 4 : 0)}
+              bubblingMouseEvents={false}
+              pathOptions={{
+                color: selected ? '#1b222a' : '#ffffff',
+                weight: selected ? 3 : 2,
+                fillColor: color,
+                fillOpacity: resolved ? 0.65 : 0.92,
+              }}
+              eventHandlers={{ click: () => onSelect(g.id) }}
+            >
+              <Tooltip direction="top" offset={[0, -6]}>{g.title}</Tooltip>
+            </CircleMarker>
+          </span>
+        );
+      })}
+
+      <Marker
+        position={[pin.lat, pin.lon]}
+        icon={pinIcon}
+        draggable
+        zIndexOffset={1000}
+        eventHandlers={{
+          dragend: (e) => {
+            const ll = (e.target as L.Marker).getLatLng();
+            onPick(ll.lat, ll.lng);
+          },
+        }}
+      >
+        <Tooltip direction="top" offset={[0, -14]}>New report location</Tooltip>
       </Marker>
-
-      {grievances.map((g) => (
-        <CircleMarker
-          key={g.id}
-          center={[g.latitude, g.longitude]}
-          radius={10}
-          pathOptions={{
-            color: getMarkerColor(g.priority_level),
-            fillColor: getMarkerColor(g.priority_level),
-            fillOpacity: 0.75,
-            weight: 2,
-          }}
-        >
-          <Popup>
-            <div className="space-y-1 max-w-[200px]">
-              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-900 text-white">
-                {g.priority_level} • {g.urgency_score}/100
-              </span>
-              <p className="text-xs font-bold text-slate-900 mt-1">{g.title}</p>
-              <p className="text-[11px] text-slate-600">{g.responsible_department}</p>
-              <p className="text-[10px] text-teal-700 font-bold">
-                Statutory SLA: {g.statutory_sla_hours}h
-              </p>
-            </div>
-          </Popup>
-        </CircleMarker>
-      ))}
     </MapContainer>
   );
 }

@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { timingSafeEqual } from 'crypto';
+import { getServerClient, hasServiceRole } from '@/lib/supabase-server';
+import { clientIp, rateLimit } from '@/lib/rate-limit';
+
+export const dynamic = 'force-dynamic';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED'];
+
+function keyMatches(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Authority console endpoint. Protected by a shared ADMIN_API_KEY so a department officer (or a
+ * demo reviewer) can acknowledge and resolve reports. Public visitors cannot change a status.
+ */
+export async function POST(req: NextRequest) {
+  const expected = process.env.ADMIN_API_KEY;
+  if (!expected) {
+    return NextResponse.json({ error: 'The authority console is disabled. Set ADMIN_API_KEY to enable it.' }, { status: 503 });
+  }
+  const limit = rateLimit(`admin:${clientIp(req.headers)}`, 20, 5 * 60 * 1000);
+  if (!limit.ok) return NextResponse.json({ error: 'Too many attempts. Wait a few minutes.' }, { status: 429 });
+
+  const given = req.headers.get('x-admin-key') || '';
+  if (!keyMatches(given, expected)) {
+    return NextResponse.json({ error: 'That access key is not valid.' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    if (body?.verify) return NextResponse.json({ ok: true, canWrite: hasServiceRole() });
+
+    const { id, status, note } = body ?? {};
+    if (typeof id !== 'string' || !UUID.test(id) || !STATUSES.includes(status)) {
+      return NextResponse.json({ error: 'Send a valid report id and status.' }, { status: 400 });
+    }
+    const cleanNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
+    const db = getServerClient();
+
+    const full = {
+      status,
+      resolution_note: cleanNote || null,
+      resolved_at: status === 'RESOLVED' ? new Date().toISOString() : null,
+    };
+    let { data, error } = await db.from('grievances').update(full).eq('id', id).select().single();
+    if (error && /resolution_note|resolved_at|column/i.test(error.message)) {
+      // The migration adding the accountability columns has not been applied yet: update status only.
+      ({ data, error } = await db.from('grievances').update({ status }).eq('id', id).select().single());
+    }
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ grievance: data });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Update failed.' }, { status: 500 });
+  }
+}

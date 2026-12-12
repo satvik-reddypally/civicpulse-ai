@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { randomUUID } from 'crypto';
+import { getServerClient } from '@/lib/supabase-server';
 import {
   computeHybridUrgencyScore,
   fetchLiveGovData,
@@ -7,23 +8,40 @@ import {
   fetchLiveWeather,
   fetchNearbyCriticalInfrastructure,
 } from '@/lib/live-enrichment';
-import { analyzeCivicIssueWithGemini } from '@/lib/ai-agent';
+import { analyzeCivicIssueWithGemini, sanitizeCitizenNote } from '@/lib/ai-agent';
+import { resolveCharter, slaHoursFor } from '@/lib/sla-charter';
+import { buildComplaintDraft } from '@/lib/notice';
+import { LANGUAGE_NAMES } from '@/lib/languages';
+import { addSupport } from '@/lib/support';
+import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { AgentTraceStep } from '@/types/grievance';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export async function GET() {
-  const { data, error } = await supabase
-    .from('grievances')
-    .select('*')
-    .order('created_at', { ascending: false });
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+/** Two reports of the same category within this distance are treated as the same problem. */
+const DUPLICATE_RADIUS_M = 60;
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const a =
+    Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lon2 - lon1) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(a));
+}
+
+export async function GET() {
+  try {
+    const db = getServerClient();
+    const { data, error } = await db.from('grievances').select('*').order('created_at', { ascending: false }).limit(500);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ grievances: data || [] });
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Server error' }, { status: 500 });
   }
-  return NextResponse.json({ grievances: data || [] });
 }
 
 export async function POST(req: NextRequest) {
@@ -31,48 +49,45 @@ export async function POST(req: NextRequest) {
   const addStep = (name: string, source: string, detail: string) =>
     trace.push({ step: trace.length + 1, name, source, detail, timestamp: new Date().toISOString() });
 
-  try {
-    const formData = await req.formData();
-    const imageFile = formData.get('image') as File | null;
+  const ip = clientIp(req.headers);
+  const limit = rateLimit(`triage:${ip}`, 6, 10 * 60 * 1000);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: `Too many reports from this connection. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).` },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+    );
+  }
 
-    // The UI sends citizen_note / citizen_language; older callers sent description / regionalLanguage.
-    const citizenNote = String(formData.get('citizen_note') ?? formData.get('description') ?? '').trim();
-    const language = String(formData.get('citizen_language') ?? formData.get('regionalLanguage') ?? 'English');
+  try {
+    const db = getServerClient();
+    const formData = await req.formData();
+    const imageFile = formData.get('image');
+
     const latitude = parseFloat(String(formData.get('latitude') ?? ''));
     const longitude = parseFloat(String(formData.get('longitude') ?? ''));
-
-    if (!imageFile || typeof imageFile === 'string' || isNaN(latitude) || isNaN(longitude)) {
-      return NextResponse.json(
-        { error: 'An image file and valid GPS coordinates (latitude, longitude) are required.' },
-        { status: 400 }
-      );
+    if (!imageFile || typeof imageFile === 'string') {
+      return NextResponse.json({ error: 'Add a photo of the problem to continue.' }, { status: 400 });
+    }
+    if (!isFinite(latitude) || !isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      return NextResponse.json({ error: 'Set a valid location on the map to continue.' }, { status: 400 });
+    }
+    const mimeType = (imageFile.type || 'image/jpeg').toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.includes(mimeType)) {
+      return NextResponse.json({ error: 'Use a JPEG, PNG, WebP or HEIC photo.' }, { status: 415 });
+    }
+    if (imageFile.size > MAX_IMAGE_BYTES) {
+      return NextResponse.json({ error: 'That photo is larger than 8 MB. Choose a smaller one.' }, { status: 413 });
     }
 
-    // Step 1: Upload evidence to Supabase Storage
+    const citizenNote = sanitizeCitizenNote(String(formData.get('citizen_note') ?? ''));
+    const requestedLanguage = String(formData.get('citizen_language') ?? 'English');
+    const language = LANGUAGE_NAMES.includes(requestedLanguage) ? requestedLanguage : 'English';
+    const deviceId = (req.headers.get('x-device-id') || '').slice(0, 80);
+
     const buffer = Buffer.from(await imageFile.arrayBuffer());
     const base64Image = buffer.toString('base64');
-    const mimeType = imageFile.type || 'image/jpeg';
-    const fileExt = (imageFile.name?.split('.').pop() || 'jpg').toLowerCase();
-    const fileName = `report_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
 
-    const { error: uploadError } = await supabase.storage
-      .from('civic-evidence')
-      .upload(fileName, buffer, { contentType: mimeType, upsert: false });
-
-    if (uploadError) {
-      throw new Error(
-        `Image upload failed: ${uploadError.message}. Check that the "civic-evidence" storage bucket exists and allows public uploads.`
-      );
-    }
-
-    const imageUrl = supabase.storage.from('civic-evidence').getPublicUrl(fileName).data.publicUrl;
-    addStep(
-      'Evidence Upload',
-      'Supabase Storage',
-      `Uploaded photographic evidence (${Math.round(buffer.length / 1024)} KB) to bucket civic-evidence.`
-    );
-
-    // Step 2: Live enrichment. Each helper handles its own failures, so none of them can crash the request.
+    // Live enrichment. Each helper handles its own failures, so none of them can break the request.
     const [geo, nearbyPlaces, weather] = await Promise.all([
       fetchLiveReverseGeocode(latitude, longitude),
       fetchNearbyCriticalInfrastructure(latitude, longitude),
@@ -81,22 +96,21 @@ export async function POST(req: NextRequest) {
     const govData = await fetchLiveGovData(geo.state, geo.city);
 
     addStep(
-      'Reverse Geocode & 500m Proximity Scan',
-      'OpenStreetMap (Nominatim / Overpass)',
-      `Located "${geo.address}". Detected ${nearbyPlaces.length} critical facilities (schools/hospitals/clinics) within 500m.`
+      'Reverse geocode and 500 m scan',
+      'OpenStreetMap (Nominatim, Overpass)',
+      `Located "${geo.address}". Found ${nearbyPlaces.length} schools, hospitals or emergency facilities within 500 m.`
     );
     addStep(
-      'Live Weather Telemetry',
+      'Live weather',
       'Open-Meteo',
-      `Temp: ${weather.temperature_c}°C, Precipitation: ${weather.precipitation_mm}mm, Wind: ${weather.wind_speed_kmh}km/h (${weather.weather_condition}).`
+      `${weather.temperature_c} C, ${weather.precipitation_mm} mm precipitation, wind ${weather.wind_speed_kmh} km/h (${weather.weather_condition}).`
     );
     addStep(
-      'Official Environmental Registry',
-      'Data.gov.in CPCB',
-      `Fetched ${govData.total_records_fetched} station records. PM2.5: ${govData.pm25}, status: ${govData.aqi_status}.`
+      'Air-quality registry',
+      'Data.gov.in (CPCB)',
+      `${govData.total_records_fetched} station records. PM2.5: ${govData.pm25}, status: ${govData.aqi_status}.`
     );
 
-    // Step 3: Gemini multimodal triage
     const ai = await analyzeCivicIssueWithGemini({
       imageBase64: base64Image,
       mimeType,
@@ -113,45 +127,110 @@ export async function POST(req: NextRequest) {
     if (!ai.is_valid_civic_issue) {
       return NextResponse.json(
         {
-          error: `AI Verification Rejected Image: ${
-            ai.rejection_reason || 'The uploaded image does not appear to show a valid public civic issue.'
-          }`,
+          error: `This photo was not accepted: ${
+            ai.rejection_reason || 'it does not appear to show a public civic issue.'
+          } Take a clear photo of the problem and try again.`,
         },
         { status: 422 }
       );
     }
 
+    const charter = resolveCharter(ai.charter_id);
+    const slaHours = slaHoursFor(charter, ai.ai_severity_score);
     addStep(
-      'Multimodal Vision Triage & SLA Routing',
+      'Vision triage',
       'Google Gemini',
-      `Classified as "${ai.category}" -> routed to ${ai.department} (Statutory SLA: ${ai.sla_hours}h, Visual Severity: ${ai.ai_severity_score}/10).`
+      `Category "${ai.category}", severity ${ai.ai_severity_score}/10. ${ai.severity_reasoning}`
+    );
+    addStep(
+      'Charter lookup',
+      'Reference SLA charter',
+      `"${charter.label}" is handled by ${charter.department}. Target ${slaHours} h (range ${charter.slaMinHours}-${charter.slaMaxHours} h, tighter for higher severity).`
     );
 
-    // Step 4: Hybrid urgency score
-    const { urgency_score, priority_level } = computeHybridUrgencyScore(
+    const { urgency_score, priority_level, breakdown } = computeHybridUrgencyScore(
       ai.ai_severity_score,
       nearbyPlaces.length,
       weather
     );
     addStep(
-      'Hybrid Urgency Scoring',
-      'CivicPulse Scoring Engine',
-      `Composite Urgency Score: ${urgency_score}/100 (${priority_level}).`
+      'Urgency score',
+      'CivicPulse scoring',
+      `${urgency_score}/100 (${priority_level}): severity ${breakdown.severity_points} + nearby facilities ${breakdown.proximity_points} + weather ${breakdown.weather_points}.`
     );
 
-    // Step 5: Persist. Column names match what the UI reads (page.tsx / AgentTraceModal.tsx).
+    // Duplicate check: support the existing report instead of cluttering the ledger.
+    const delta = DUPLICATE_RADIUS_M / 111000;
+    const since = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString();
+    const { data: nearby } = await db
+      .from('grievances')
+      .select('*')
+      .eq('category', ai.category)
+      .neq('status', 'RESOLVED')
+      .gte('latitude', latitude - delta)
+      .lte('latitude', latitude + delta)
+      .gte('longitude', longitude - delta * 1.3)
+      .lte('longitude', longitude + delta * 1.3)
+      .gte('created_at', since)
+      .limit(10);
+    const duplicate = (nearby ?? [])
+      .map((r) => ({ r, d: distanceMeters(latitude, longitude, Number(r.latitude), Number(r.longitude)) }))
+      .filter((x) => x.d <= DUPLICATE_RADIUS_M)
+      .sort((a, b) => a.d - b.d)[0];
+
+    if (duplicate) {
+      const result = await addSupport(db, String(duplicate.r.id), deviceId || ip);
+      const record = result.ok ? result.grievance : duplicate.r;
+      return NextResponse.json({ duplicate: true, counted: result.ok ? result.counted : false, data: record }, { status: 200 });
+    }
+
+    // Store the evidence only after the photo has passed verification.
+    const fileExt = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : mimeType.includes('hei') ? 'heic' : 'jpg';
+    const fileName = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${fileExt}`;
+    const { error: uploadError } = await db.storage
+      .from('civic-evidence')
+      .upload(fileName, buffer, { contentType: mimeType, upsert: false });
+    if (uploadError) {
+      throw new Error(`The photo could not be stored (${uploadError.message}). Check the "civic-evidence" storage bucket.`);
+    }
+    const imageUrl = db.storage.from('civic-evidence').getPublicUrl(fileName).data.publicUrl;
+    addStep('Evidence stored', 'Supabase Storage', `Saved the photo (${Math.round(buffer.length / 1024)} KB) to the public evidence bucket.`);
+
+    const id = randomUUID();
+    const origin = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin;
+    const nearbyLabels = nearbyPlaces.map((p) => `${p.name} (${p.type}, ${p.distance_meters} m)`);
+    const complaint = buildComplaintDraft({
+      title: ai.title,
+      city: geo.city,
+      department: charter.department,
+      address: geo.address,
+      latitude,
+      longitude,
+      complaintBody: ai.complaint_body,
+      severity: ai.ai_severity_score,
+      urgency: urgency_score,
+      priority: priority_level,
+      slaHours,
+      nearby: nearbyLabels,
+      weatherLine: `${weather.temperature_c} C, ${weather.weather_condition}, ${weather.precipitation_mm} mm precipitation`,
+      evidenceUrl: imageUrl,
+      recordUrl: `${origin}/?report=${id}`,
+      date: new Date(),
+    });
+
     const row = {
+      id,
       title: ai.title,
       category: ai.category,
-      responsible_department: ai.department,
+      responsible_department: charter.department,
       priority_level,
       urgency_score,
-      statutory_sla_hours: ai.sla_hours,
+      statutory_sla_hours: slaHours,
       ai_summary: ai.english_summary,
       citizen_note: citizenNote,
       citizen_language: language,
       regional_citizen_explainer: ai.regional_summary,
-      formal_legal_notice: ai.legal_notice_draft,
+      formal_legal_notice: complaint,
       image_url: imageUrl,
       latitude,
       longitude,
@@ -160,23 +239,41 @@ export async function POST(req: NextRequest) {
       status: 'OPEN',
       live_weather_context: {
         address_display: geo.address,
-        nearby_critical_infrastructure: nearbyPlaces.map((p) => `${p.name} (${p.type})`),
+        nearby_critical_infrastructure: nearbyLabels,
+        nearby_places: nearbyPlaces,
         weather,
         air_quality: govData,
+        score_breakdown: breakdown,
+        severity_score: ai.ai_severity_score,
+        severity_reasoning: ai.severity_reasoning,
+        charter_id: charter.id,
       },
       agent_execution_trace: trace,
     };
 
-    const { data: inserted, error: dbError } = await supabase.from('grievances').insert([row]).select().single();
+    const { data: inserted, error: dbError } = await db.from('grievances').insert([row]).select().single();
     if (dbError) {
-      throw new Error(`Database insert failed: ${dbError.message}`);
+      await db.storage.from('civic-evidence').remove([fileName]);
+      throw new Error(`The report could not be saved (${dbError.message}).`);
     }
 
-    // `data` is what GrievanceForm reads; `grievance` kept for backward compatibility.
-    return NextResponse.json({ data: inserted, grievance: inserted }, { status: 201 });
+    // The creator's own device has implicitly supported it; record that so they cannot vote again.
+    if (deviceId) await addSupportMarker(db, id, deviceId);
+
+    return NextResponse.json({ duplicate: false, data: inserted }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unexpected server error';
     console.error('[api/triage] failed:', message);
     return NextResponse.json({ error: message }, { status: 500 });
   }
+}
+
+/** Marks the author's device as having supported their own report without changing the count. */
+async function addSupportMarker(db: ReturnType<typeof getServerClient>, id: string, deviceId: string) {
+  const { createHash } = await import('crypto');
+  const hash = createHash('sha256')
+    .update(`${process.env.VOTE_SALT || 'civicpulse'}:${deviceId}`)
+    .digest('hex')
+    .slice(0, 40);
+  await db.from('grievance_votes').insert({ grievance_id: id, voter_hash: hash });
 }
