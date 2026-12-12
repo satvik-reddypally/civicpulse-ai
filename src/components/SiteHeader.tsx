@@ -16,7 +16,7 @@ export default function SiteHeader({ dark, onToggleTheme }: { dark: boolean; onT
   const link = 'rounded px-3 py-2 text-[15px] font-medium text-muted hover:text-ink';
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-paper/92 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between gap-3 px-4 sm:gap-4 sm:px-8">
+      <div className="mx-auto flex h-16 max-w-[1640px] items-center justify-between gap-3 px-4 sm:gap-4 sm:px-10">
         <a href="#top" className="flex items-center gap-3" aria-label="CivicPulse AI home">
           <Mark />
           <span className="whitespace-nowrap font-display text-[20px] font-extrabold leading-none sm:text-[22px]">CivicPulse AI</span>
