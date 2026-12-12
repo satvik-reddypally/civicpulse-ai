@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@fontsource-variable/lexend": "^5.3.1",
+    "@fontsource-variable/public-sans": "^5.3.1",
     "@google/genai": "^2.32.0",
     "@supabase/supabase-js": "^2.118.0",
     "leaflet": "^1.9.4",

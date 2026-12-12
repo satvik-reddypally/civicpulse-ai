@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from 'next';
+import '@fontsource-variable/lexend';
+import '@fontsource-variable/public-sans';
 import './globals.css';
 
 export const metadata: Metadata = {

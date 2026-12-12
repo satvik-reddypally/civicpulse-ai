@@ -216,7 +216,7 @@ export default function Home() {
         <section className="border-b border-line">
           <div className="mx-auto grid max-w-[1640px] items-end gap-10 px-5 py-12 sm:px-8 lg:grid-cols-12 lg:py-16">
             <div className="lg:col-span-7">
-              <h1 className="font-display text-[clamp(2.4rem,5vw,4.3rem)] font-extrabold leading-[0.98]">
+              <h1 className="font-display text-[clamp(2.4rem,5vw,4.3rem)] font-extrabold leading-[1.08]">
                 Every report starts a public clock.
               </h1>
               <p className="mt-6 max-w-[54ch] text-lg text-muted">
