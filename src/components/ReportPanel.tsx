@@ -17,6 +17,8 @@ interface Props {
   lon: number;
   onLocate: (lat: number, lon: number) => void;
   onResult: (result: SubmitResult) => void;
+  /** The city shortcuts, map and legend. Rendered inside step 2 so it sits between the photo and the description on phones. */
+  mapSlot: React.ReactNode;
 }
 
 // Serverless hosts reject large request bodies, and phone photos are often over 4 MB. Shrink first.
@@ -46,8 +48,8 @@ const field =
 
 function StepTitle({ n, children, hint }: { n: number; children: React.ReactNode; hint?: React.ReactNode }) {
   return (
-    <div className="mb-2 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5">
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-ink text-[13px] font-bold text-paper" aria-hidden="true">
           {n}
         </span>
@@ -58,7 +60,7 @@ function StepTitle({ n, children, hint }: { n: number; children: React.ReactNode
   );
 }
 
-export default function ReportPanel({ lat, lon, onLocate, onResult }: Props) {
+export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -159,15 +161,18 @@ export default function ReportPanel({ lat, lon, onLocate, onResult }: Props) {
     }
   };
 
-  return (
-    <form onSubmit={submit} className="flex h-full flex-col rounded-md border border-line bg-surface" aria-busy={busy}>
-      <div className="border-b border-line px-5 py-4">
-        <h2 className="font-display text-2xl font-extrabold">Report an issue</h2>
-        <p className="mt-1 text-[15px] text-muted">Three quick steps. You do not need an account.</p>
-      </div>
+  const card = 'rounded-md border border-line bg-surface';
+  const linkBtn = 'flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-[14px] font-semibold';
 
-      <div className="flex-1 space-y-6 px-5 py-5">
-        <div>
+  return (
+    <form onSubmit={submit} aria-busy={busy} className="grid gap-6 lg:grid-cols-12">
+      {/* Step 1: photo */}
+      <div className={`${card} lg:col-span-5 lg:col-start-1 lg:row-start-1`}>
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="font-display text-2xl font-bold">Report an issue</h2>
+          <p className="mt-1 text-[15px] text-muted">Three quick steps. You do not need an account.</p>
+        </div>
+        <div className="px-5 py-5">
           <StepTitle n={1}>Take or choose a photo</StepTitle>
           <label
             htmlFor="photo"
@@ -189,118 +194,123 @@ export default function ReportPanel({ lat, lon, onLocate, onResult }: Props) {
             <input id="photo" type="file" accept="image/*" capture="environment" onChange={onPhoto} className="sr-only" />
           </label>
         </div>
-
-        <div>
-          <StepTitle
-            n={2}
-            hint={
-              <button
-                type="button"
-                onClick={locate}
-                disabled={locating}
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-[14px] font-semibold text-sign hover:bg-raised disabled:opacity-60"
-              >
-                {locating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Crosshair className="h-4 w-4" />}
-                Use my location
-              </button>
-            }
-          >
-            Place the pin
-          </StepTitle>
-          <p className="rounded border border-line bg-raised px-3.5 py-2.5 text-[14px]">
-            <span className="text-muted">Tap the map, or drag the yellow pin. Pin at </span>
-            <span className="font-semibold tnum">
-              {lat.toFixed(5)}, {lon.toFixed(5)}
-            </span>
-          </p>
-        </div>
-
-        <div>
-          <StepTitle
-            n={3}
-            hint={
-              <button
-                type="button"
-                onClick={dictate}
-                className={`flex items-center gap-1.5 rounded px-2 py-1 text-[14px] font-semibold ${
-                  listening ? 'bg-danger text-white' : 'text-sign hover:bg-raised'
-                }`}
-              >
-                <Mic className="h-4 w-4" />
-                {listening ? 'Listening…' : 'Speak instead'}
-              </button>
-            }
-          >
-            Describe it <span className="font-normal text-muted">(optional)</span>
-          </StepTitle>
-          <label htmlFor="note" className="sr-only">Description of the problem</label>
-          <textarea
-            id="note"
-            rows={3}
-            maxLength={500}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="What is wrong, and any landmark nearby"
-            className={field}
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {EXAMPLES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setNote(t)}
-                className="rounded-full border border-line bg-surface px-3 py-1 text-[13px] text-muted hover:border-sign hover:text-ink"
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
-          <label htmlFor="lang" className="mb-1.5 mt-4 block text-[14px] font-semibold">
-            Explain the result to me in
-          </label>
-          <select id="lang" value={language} onChange={(e) => setLanguage(e.target.value)} className={field}>
-            {LANGUAGES.map((l) => (
-              <option key={l.name} value={l.name}>
-                {l.name === l.native ? l.name : `${l.name} (${l.native})`}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {error && (
-          <div role="alert" className="flex items-start gap-2.5 rounded border border-danger/50 bg-danger/10 px-3.5 py-3 text-[14px]">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-            <span>{error}</span>
-          </div>
-        )}
       </div>
 
-      <div className="space-y-3 border-t border-line px-5 py-4">
-        {busy && (
-          <div aria-live="polite">
-            <div className="working-bar h-2 rounded-[2px]" />
-            <p className="mt-2 text-[13px] text-muted">
-              Checking the photo, the location and the weather. This usually takes 15 to 25 seconds.
-            </p>
-          </div>
-        )}
-        <button
-          type="submit"
-          disabled={busy}
-          className="flex w-full items-center justify-center gap-2 rounded bg-caution px-4 py-3.5 text-base font-bold text-on-caution hover:brightness-95 disabled:cursor-wait disabled:opacity-70"
+      {/* Step 2: the map */}
+      <div className={`${card} flex flex-col px-5 py-5 lg:col-span-7 lg:col-start-6 lg:row-span-2 lg:row-start-1`}>
+        <StepTitle
+          n={2}
+          hint={
+            <button
+              type="button"
+              onClick={locate}
+              disabled={locating}
+              className={`${linkBtn} text-sign hover:bg-raised disabled:opacity-60`}
+            >
+              {locating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Crosshair className="h-4 w-4" />}
+              Use my location
+            </button>
+          }
         >
-          {busy ? (
-            <>
-              <LoaderCircle className="h-5 w-5 animate-spin" /> Analysing your report
-            </>
-          ) : (
-            'Send report'
-          )}
-        </button>
-        <p className="text-[13px] text-muted">
-          Photos and locations are published on the public ledger. Avoid capturing faces or vehicle number plates.
+          Place the pin
+        </StepTitle>
+        <p className="mb-4 rounded border border-line bg-raised px-3.5 py-2.5 text-[14px]">
+          <span className="text-muted">Tap the map or drag the yellow pin. Pin at </span>
+          <span className="whitespace-nowrap font-semibold tnum">
+            {lat.toFixed(5)}, {lon.toFixed(5)}
+          </span>
         </p>
+        <div className="flex flex-1 flex-col">{mapSlot}</div>
+      </div>
+
+      {/* Step 3: description and send */}
+      <div className={`${card} flex flex-col lg:col-span-5 lg:col-start-1 lg:row-start-2`}>
+        <div className="flex-1 space-y-5 px-5 py-5">
+          <div>
+            <StepTitle
+              n={3}
+              hint={
+                <button
+                  type="button"
+                  onClick={dictate}
+                  className={`${linkBtn} ${listening ? 'bg-danger text-white' : 'text-sign hover:bg-raised'}`}
+                >
+                  <Mic className="h-4 w-4" />
+                  {listening ? 'Listening…' : 'Speak instead'}
+                </button>
+              }
+            >
+              Describe it <span className="font-normal text-muted">(optional)</span>
+            </StepTitle>
+            <label htmlFor="note" className="sr-only">Description of the problem</label>
+            <textarea
+              id="note"
+              rows={3}
+              maxLength={500}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What is wrong, and any landmark nearby"
+              className={field}
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {EXAMPLES.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setNote(t)}
+                  className="rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] text-muted hover:border-sign hover:text-ink"
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <label htmlFor="lang" className="mb-1.5 mt-4 block text-[14px] font-semibold">
+              Explain the result to me in
+            </label>
+            <select id="lang" value={language} onChange={(e) => setLanguage(e.target.value)} className={field}>
+              {LANGUAGES.map((l) => (
+                <option key={l.name} value={l.name}>
+                  {l.name === l.native ? l.name : `${l.name} (${l.native})`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {error && (
+            <div role="alert" className="flex items-start gap-2.5 rounded border border-danger/50 bg-danger/10 px-3.5 py-3 text-[14px]">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t border-line px-5 py-4">
+          {busy && (
+            <div aria-live="polite">
+              <div className="working-bar h-2 rounded-[2px]" />
+              <p className="mt-2 text-[13px] text-muted">
+                Checking the photo, the location and the weather. This usually takes 15 to 25 seconds.
+              </p>
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex w-full items-center justify-center gap-2 rounded bg-caution px-4 py-3.5 text-base font-bold text-on-caution hover:brightness-95 disabled:cursor-wait disabled:opacity-70"
+          >
+            {busy ? (
+              <>
+                <LoaderCircle className="h-5 w-5 animate-spin" /> Analysing your report
+              </>
+            ) : (
+              'Send report'
+            )}
+          </button>
+          <p className="text-[13px] text-muted">
+            Photos and locations are published on the public ledger. Avoid capturing faces or vehicle number plates.
+          </p>
+        </div>
       </div>
     </form>
   );

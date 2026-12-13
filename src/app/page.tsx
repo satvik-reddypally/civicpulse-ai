@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Crosshair } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import type { GrievanceRecord } from '@/types/grievance';
 import { applyFilters, DEFAULT_FILTERS, type Filters } from '@/lib/filters';
@@ -257,55 +256,53 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="report" className="mx-auto max-w-[1640px] px-5 pt-14 sm:px-8">
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <ReportPanel lat={pin.lat} lon={pin.lon} onLocate={onLocate} onResult={onResult} />
-            </div>
-
-            <div className="flex flex-col lg:col-span-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <section id="report" className="mx-auto max-w-[1640px] px-5 pt-14 sm:px-10">
+          <ReportPanel
+            lat={pin.lat}
+            lon={pin.lon}
+            onLocate={onLocate}
+            onResult={onResult}
+            mapSlot={
+              <>
                 <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Jump to a city">
                   {CITIES.map((c) => (
                     <button
                       key={c.name}
                       type="button"
                       onClick={() => { setPin({ lat: c.lat, lon: c.lon }); moveTo(c.lat, c.lon, 12); }}
-                      className="rounded-full border border-line bg-surface px-3 py-1 text-[13.5px] font-medium hover:border-sign"
+                      className="rounded-full border border-line bg-surface px-3 py-1.5 text-[13.5px] font-medium hover:border-sign"
                     >
                       {c.name}
                     </button>
                   ))}
                 </div>
-                <p className="flex items-center gap-1.5 text-[13px] text-muted">
-                  <Crosshair className="h-4 w-4" /> Tap the map to place your pin
-                </p>
-              </div>
 
-              <div className="relative min-h-[420px] flex-1 overflow-hidden rounded-md border border-line">
-                <LiveMap
-                  reports={visible}
-                  pin={pin}
-                  focus={focus}
-                  selectedId={selectedId}
-                  dark={dark}
-                  now={now}
-                  onPick={(lat, lon) => setPin({ lat, lon })}
-                  onSelect={open}
-                />
-              </div>
+                {/* isolate keeps Leaflet's high z-index controls below the sticky header and the drawer */}
+                <div className="relative isolate mt-3 min-h-[340px] flex-1 overflow-hidden rounded border border-line sm:min-h-[460px]">
+                  <LiveMap
+                    reports={visible}
+                    pin={pin}
+                    focus={focus}
+                    selectedId={selectedId}
+                    dark={dark}
+                    now={now}
+                    onPick={(lat, lon) => setPin({ lat, lon })}
+                    onSelect={open}
+                  />
+                </div>
 
-              <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted" aria-label="Map legend">
-                {(Object.keys(PRIORITY_META) as (keyof typeof PRIORITY_META)[]).map((k) => (
-                  <li key={k} className="flex items-center gap-1.5">
-                    <i className="h-3 w-3 rounded-full" style={{ background: PRIORITY_META[k].color }} /> {PRIORITY_META[k].label}
-                  </li>
-                ))}
-                <li className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-full bg-ok/70" /> Resolved</li>
-                <li className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-full border-2 border-dashed border-danger" /> Past deadline</li>
-              </ul>
-            </div>
-          </div>
+                <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted" aria-label="Map legend">
+                  {(Object.keys(PRIORITY_META) as (keyof typeof PRIORITY_META)[]).map((k) => (
+                    <li key={k} className="flex items-center gap-1.5">
+                      <i className="h-3 w-3 rounded-full" style={{ background: PRIORITY_META[k].color }} /> {PRIORITY_META[k].label}
+                    </li>
+                  ))}
+                  <li className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-full bg-ok/70" /> Resolved</li>
+                  <li className="flex items-center gap-1.5"><i className="h-3 w-3 rounded-full border-2 border-dashed border-danger" /> Past deadline</li>
+                </ul>
+              </>
+            }
+          />
         </section>
 
         <section id="ledger" className="mx-auto max-w-[1640px] px-5 pt-24 sm:px-8">

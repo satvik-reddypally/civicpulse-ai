@@ -56,7 +56,7 @@ function exportCsv(rows: GrievanceRecord[]) {
 }
 
 const select =
-  'rounded border border-line bg-surface px-3 py-2 text-[14px] text-ink focus:border-sign focus:outline-none';
+  'w-full min-w-0 rounded border border-line bg-surface px-3 py-2.5 text-[14px] text-ink focus:border-sign focus:outline-none sm:w-auto sm:py-2';
 
 export default function Ledger({ reports, visible, filters, onFilters, now, mineIds, votedIds, supportingId, selectedId, onOpen, onSupport }: Props) {
   const [limit, setLimit] = useState(10);
@@ -70,7 +70,7 @@ export default function Ledger({ reports, visible, filters, onFilters, now, mine
 
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div>
           <h2 className="font-display text-3xl font-extrabold sm:text-4xl">The public ledger</h2>
           <p className="mt-1.5 max-w-[60ch] text-[15px] text-muted">
@@ -87,8 +87,8 @@ export default function Ledger({ reports, visible, filters, onFilters, now, mine
         </button>
       </div>
 
-      <div className="mt-6 flex flex-wrap items-center gap-2.5 rounded-md border border-line bg-surface p-3">
-        <div className="relative min-w-[200px] flex-1">
+      <div className="mt-6 grid grid-cols-2 gap-2.5 rounded-md border border-line bg-surface p-3 sm:flex sm:flex-wrap sm:items-center">
+        <div className="relative col-span-2 sm:col-span-1 sm:min-w-[200px] sm:flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <label htmlFor="q" className="sr-only">Search reports</label>
           <input
@@ -133,7 +133,7 @@ export default function Ledger({ reports, visible, filters, onFilters, now, mine
           <option value="newest">Newest first</option>
         </select>
 
-        <label className="flex cursor-pointer items-center gap-2 rounded border border-line px-3 py-2 text-[14px] has-[:checked]:border-sign has-[:checked]:bg-raised">
+        <label className="col-span-2 flex cursor-pointer items-center gap-2 rounded border border-line px-3 py-2.5 text-[14px] sm:col-span-1 sm:py-2 has-[:checked]:border-sign has-[:checked]:bg-raised">
           <input type="checkbox" checked={filters.mine} onChange={(e) => set({ mine: e.target.checked })} className="accent-[var(--sign)]" />
           My reports on this device
         </label>
@@ -164,30 +164,30 @@ export default function Ledger({ reports, visible, filters, onFilters, now, mine
             return (
               <li
                 key={g.id}
-                className={`relative grid gap-x-5 gap-y-3 border-l-4 p-4 sm:grid-cols-[96px_minmax(0,1fr)_230px] lg:grid-cols-[96px_minmax(0,1fr)_240px_268px] lg:items-center ${
+                className={`relative grid grid-cols-[84px_minmax(0,1fr)] gap-x-4 gap-y-3 border-l-4 p-3.5 sm:gap-x-5 sm:p-4 sm:grid-cols-[96px_minmax(0,1fr)_230px] lg:grid-cols-[96px_minmax(0,1fr)_240px_268px] lg:items-center ${
                   g.id === selectedId ? 'bg-raised' : 'hover:bg-raised/60'
                 }`}
                 style={{ borderLeftColor: normalizeStatus(g.status) === 'RESOLVED' ? 'var(--ok)' : PRIORITY_META[p].color }}
               >
-                <Thumb src={g.image_url} category={g.category} alt={`Photo: ${g.title}`} className="h-[72px] w-24 rounded-[3px]" />
+                <Thumb src={g.image_url} category={g.category} alt={`Photo: ${g.title}`} className="h-[64px] w-[84px] rounded-[3px] sm:h-[72px] sm:w-24" />
 
                 <div className="min-w-0">
-                  <h3 className="font-display text-[19px] font-bold leading-snug">
+                  <h3 className="font-display text-[17px] font-bold leading-snug sm:text-[19px]">
                     <button type="button" onClick={() => onOpen(g.id)} className="text-left after:absolute after:inset-0 after:content-[''] hover:underline">
                       {g.title}
                     </button>
                   </h3>
-                  <p className="mt-0.5 truncate text-[14px] text-muted">{g.responsible_department}</p>
-                  <p className="truncate text-[13px] text-muted">
+                  <p className="mt-0.5 line-clamp-2 text-[14px] text-muted sm:truncate">{g.responsible_department}</p>
+                  <p className="line-clamp-2 text-[13px] text-muted sm:truncate">
                     {g.address_display} · {timeAgo(g.created_at, now)}
                   </p>
                 </div>
 
-                <div className="sm:col-start-2 lg:col-start-auto">
+                <div className="col-span-2 sm:col-span-1 sm:col-start-2 lg:col-start-auto">
                   <SlaClock record={g} now={now} />
                 </div>
 
-                <div className="relative z-10 flex items-center gap-3 sm:col-start-3 sm:row-start-1 sm:row-span-2 sm:flex-col sm:items-stretch lg:col-start-auto lg:row-auto lg:row-span-1 lg:flex-row lg:items-center lg:justify-between">
+                <div className="relative z-10 col-span-2 flex items-center gap-3 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:row-span-2 sm:flex-col sm:items-stretch lg:col-start-auto lg:row-auto lg:row-span-1 lg:flex-row lg:items-center lg:justify-between">
                   <div className="flex items-center gap-2">
                     <StatusChip status={g.status} />
                     <span className="whitespace-nowrap text-[13px] font-semibold" style={{ color: PRIORITY_META[p].color }}>
