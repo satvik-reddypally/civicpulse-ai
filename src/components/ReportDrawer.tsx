@@ -21,7 +21,7 @@ interface Props {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="border-t border-line px-6 py-5">
+    <section className="border-t border-line px-5 py-5 sm:px-6">
       <h3 className="mb-3 font-display text-lg font-bold">{title}</h3>
       {children}
     </section>
@@ -144,8 +144,8 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={record.title}>
       <button type="button" aria-label="Close report" tabIndex={-1} onClick={onClose} className="absolute inset-0 bg-ink/50" />
-      <div className="drawer-in relative flex h-full w-full max-w-[600px] flex-col overflow-y-auto bg-surface shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-surface/95 px-6 py-3 backdrop-blur">
+      <div className="drawer-in relative flex h-dvh w-full max-w-[600px] flex-col overflow-y-auto bg-surface shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-surface/95 px-4 py-2.5 sm:px-6 sm:py-3 backdrop-blur">
           <StatusChip status={record.status} />
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={copyLink} className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[14px] font-semibold text-sign hover:bg-raised">
@@ -158,10 +158,10 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
           </div>
         </div>
 
-        <Thumb src={record.image_url} category={record.category} alt={`Photo: ${record.title}`} className="h-64 w-full shrink-0" />
+        <Thumb src={record.image_url} category={record.category} alt={`Photo: ${record.title}`} className="h-44 w-full shrink-0 sm:h-64" />
 
-        <div className="px-6 pb-5 pt-5">
-          <h2 className="font-display text-[28px] font-extrabold leading-tight">{record.title}</h2>
+        <div className="px-5 pb-5 pt-5 sm:px-6">
+          <h2 className="font-display text-[24px] font-extrabold leading-tight sm:text-[28px]">{record.title}</h2>
           <p className="mt-1.5 text-[15px] text-muted">{record.address_display}</p>
           <p className="mt-3 text-[15px]">
             <span className="text-muted">Responsible department: </span>
@@ -260,7 +260,7 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
         </Section>
 
         {record.agent_execution_trace?.length > 0 && (
-          <section className="border-t border-line px-6 py-5">
+          <section className="border-t border-line px-5 py-5 sm:px-6">
             <details>
               <summary className="cursor-pointer font-display text-lg font-bold">How this report was processed</summary>
               <ol className="mt-3 space-y-3">
@@ -275,7 +275,7 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
           </section>
         )}
 
-        <div className="sticky bottom-0 mt-auto border-t border-line bg-surface/95 px-6 py-4 backdrop-blur">
+        <div className="sticky bottom-0 mt-auto border-t border-line bg-surface/95 px-5 py-3 backdrop-blur sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={onSupport}
@@ -287,7 +287,7 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
             <ThumbsUp className="h-4.5 w-4.5" />
             {supported ? `You support this report · ${record.upvotes}` : `Support this report · ${record.upvotes}`}
           </button>
-          <p className="mt-2 text-center text-[12.5px] text-muted">More supporters move a report up the ledger. One vote per device.</p>
+          <p className="mt-2 hidden text-center text-[12.5px] text-muted sm:block">More supporters move a report up the ledger. One vote per device.</p>
         </div>
       </div>
     </div>
