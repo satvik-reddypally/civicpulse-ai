@@ -47,7 +47,7 @@ export async function analyzeCivicIssueWithGemini(params: {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY is not set in the environment.');
   }
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 40000 } });
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 55000 } });
 
   const nearby = params.nearbyPlaces.map((p) => `${p.name} (${p.type}, ${p.distance_meters} m)`);
   const pollutionRecords = JSON.stringify((params.govData.records ?? []).slice(0, 3));
