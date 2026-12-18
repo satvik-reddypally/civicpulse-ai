@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Crosshair, LoaderCircle, Mic, TriangleAlert } from 'lucide-react';
 import type { GrievanceRecord } from '@/types/grievance';
 import { LANGUAGES, languageTag } from '@/lib/languages';
 import { getDeviceId } from '@/lib/device';
+import { transcriptFromResults, type SpeechResultLike } from '@/lib/speech';
 
 export interface SubmitResult {
   record: GrievanceRecord;
@@ -65,12 +66,15 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
   const [preview, setPreview] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [language, setLanguage] = useState('English');
+  const [voiceLang, setVoiceLang] = useState('English');
   const [listening, setListening] = useState(false);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  useEffect(() => () => recRef.current?.stop(), []);
 
   const onPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -101,23 +105,56 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
   };
 
   const dictate = () => {
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
     const w = window as unknown as Record<string, unknown>;
     const Ctor = (w.SpeechRecognition || w.webkitSpeechRecognition) as (new () => SpeechRecognitionLike) | undefined;
     if (!Ctor) {
-      setError('Voice input is not available in this browser. Type the description instead.');
+      setError('Voice input works in Chrome, Edge and Safari. In this browser, please type the description.');
       return;
     }
+    setError(null);
     const rec = new Ctor();
-    rec.lang = languageTag(language);
-    rec.interimResults = false;
+    rec.lang = languageTag(voiceLang);
+    rec.continuous = false;
+    rec.interimResults = true;
+
+    // Whatever was typed before dictation starts; the spoken text is added after it, replacing itself as it grows.
+    const base = note.trim();
     rec.onstart = () => setListening(true);
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
-    rec.onresult = (ev) => {
-      const text = ev.results[0][0].transcript;
-      setNote((prev) => (prev ? `${prev} ${text}` : text));
+    rec.onend = () => {
+      setListening(false);
+      recRef.current = null;
     };
-    rec.start();
+    rec.onerror = (e) => {
+      setListening(false);
+      const reason = e?.error;
+      if (reason === 'aborted') return;
+      if (reason === 'not-allowed' || reason === 'service-not-allowed') {
+        setError('Microphone access is blocked. Allow it in your browser settings, or type the description.');
+      } else if (reason === 'language-not-supported') {
+        setError(`This browser cannot recognise ${voiceLang} by voice. Try Chrome, or type the description.`);
+      } else if (reason === 'no-speech') {
+        setError('No speech was heard. Tap the button and try again.');
+      } else if (reason === 'network') {
+        setError('Voice input needs an internet connection.');
+      } else {
+        setError('Voice input stopped. Please try again.');
+      }
+    };
+    rec.onresult = (ev) => {
+      const { final, interim } = transcriptFromResults(ev.results);
+      const spoken = [final, interim].filter(Boolean).join(' ');
+      setNote([base, spoken].filter(Boolean).join(' ').slice(0, 500));
+    };
+    recRef.current = rec;
+    try {
+      rec.start();
+    } catch {
+      setError('Voice input could not start. Please try again.');
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -236,7 +273,7 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
                   className={`${linkBtn} ${listening ? 'bg-danger text-white' : 'text-sign hover:bg-raised'}`}
                 >
                   <Mic className="h-4 w-4" />
-                  {listening ? 'Listening…' : 'Speak instead'}
+                  {listening ? 'Stop listening' : 'Speak instead'}
                 </button>
               }
             >
@@ -252,7 +289,23 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
               placeholder="What is wrong, and any landmark nearby"
               className={field}
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2.5 flex items-center gap-2 text-[13.5px]">
+              <label htmlFor="voice-lang" className="text-muted">Voice language</label>
+              <select
+                id="voice-lang"
+                value={voiceLang}
+                onChange={(e) => setVoiceLang(e.target.value)}
+                disabled={listening}
+                className="min-w-0 rounded border border-line bg-surface px-2.5 py-1.5 text-[13.5px] text-ink focus:border-sign focus:outline-none"
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.name} value={l.name}>
+                    {l.name === l.native ? l.name : `${l.name} (${l.native})`}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {EXAMPLES.map((t) => (
                 <button
                   key={t}
@@ -268,7 +321,7 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
             <label htmlFor="lang" className="mb-1.5 mt-4 block text-[14px] font-semibold">
               Explain the result to me in
             </label>
-            <select id="lang" value={language} onChange={(e) => setLanguage(e.target.value)} className={field}>
+            <select id="lang" value={language} onChange={(e) => { setLanguage(e.target.value); setVoiceLang(e.target.value); }} className={field}>
               {LANGUAGES.map((l) => (
                 <option key={l.name} value={l.name}>
                   {l.name === l.native ? l.name : `${l.name} (${l.native})`}
@@ -318,10 +371,12 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
 
 interface SpeechRecognitionLike {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   onstart: (() => void) | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
-  onresult: ((ev: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onresult: ((ev: { results: ArrayLike<SpeechResultLike> }) => void) | null;
   start: () => void;
+  stop: () => void;
 }
