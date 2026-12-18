@@ -33,7 +33,16 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    if (body?.verify) return NextResponse.json({ ok: true, canWrite: hasServiceRole() });
+    if (body?.verify) {
+      // Shown only to a signed-in officer, so the database's own message is safe and useful here.
+      const { error: columnError } = await getServerClient().from('grievances').select('resolution_note, resolved_at').limit(1);
+      return NextResponse.json({
+        ok: true,
+        canWrite: hasServiceRole(),
+        noteColumns: !columnError,
+        schemaError: columnError?.message ?? null,
+      });
+    }
 
     const { id, status, note, clearNote } = body ?? {};
     if (typeof id !== 'string' || !UUID.test(id) || !STATUSES.includes(status)) {
@@ -53,14 +62,16 @@ export async function POST(req: NextRequest) {
     if (touchesNote) full.resolution_note = cleanNote || null;
 
     let noteSaved: boolean | null = touchesNote ? true : null;
+    let noteError: string | null = null;
     let { data, error } = await db.from('grievances').update(full).eq('id', id).select().single();
     if (error && /resolution_note|resolved_at|column/i.test(error.message)) {
       // The migration adding the accountability columns has not been applied yet: update status only.
       noteSaved = touchesNote ? false : null;
+      noteError = error.message;
       ({ data, error } = await db.from('grievances').update({ status }).eq('id', id).select().single());
     }
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ grievance: data, noteSaved });
+    return NextResponse.json({ grievance: data, noteSaved, noteError });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Update failed.' }, { status: 500 });
   }
