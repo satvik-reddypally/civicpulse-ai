@@ -2,7 +2,7 @@
 
 import { Moon, Sun } from 'lucide-react';
 
-function Mark() {
+export function Mark() {
   return (
     <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" className="shrink-0">
       <rect x="1" y="1" width="32" height="32" rx="6" fill="var(--sign-deep)" />

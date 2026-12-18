@@ -35,25 +35,32 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     if (body?.verify) return NextResponse.json({ ok: true, canWrite: hasServiceRole() });
 
-    const { id, status, note } = body ?? {};
+    const { id, status, note, clearNote } = body ?? {};
     if (typeof id !== 'string' || !UUID.test(id) || !STATUSES.includes(status)) {
       return NextResponse.json({ error: 'Send a valid report id and status.' }, { status: 400 });
     }
     const cleanNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
     const db = getServerClient();
 
-    const full = {
+    const { data: existing } = await db.from('grievances').select('status, resolved_at').eq('id', id).single();
+
+    // An empty note box leaves the saved note alone. Only an explicit "clear" removes it.
+    const full: Record<string, unknown> = {
       status,
-      resolution_note: cleanNote || null,
-      resolved_at: status === 'RESOLVED' ? new Date().toISOString() : null,
+      resolved_at: status === 'RESOLVED' ? (existing?.status === 'RESOLVED' && existing?.resolved_at) || new Date().toISOString() : null,
     };
+    const touchesNote = cleanNote.length > 0 || clearNote === true;
+    if (touchesNote) full.resolution_note = cleanNote || null;
+
+    let noteSaved: boolean | null = touchesNote ? true : null;
     let { data, error } = await db.from('grievances').update(full).eq('id', id).select().single();
     if (error && /resolution_note|resolved_at|column/i.test(error.message)) {
       // The migration adding the accountability columns has not been applied yet: update status only.
+      noteSaved = touchesNote ? false : null;
       ({ data, error } = await db.from('grievances').update({ status }).eq('id', id).select().single());
     }
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ grievance: data });
+    return NextResponse.json({ grievance: data, noteSaved });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Update failed.' }, { status: 500 });
   }

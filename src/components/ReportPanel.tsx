@@ -23,7 +23,7 @@ interface Props {
 }
 
 // Serverless hosts reject large request bodies, and phone photos are often over 4 MB. Shrink first.
-async function compressImage(file: File, maxSide = 1600, quality = 0.8): Promise<File> {
+async function compressImage(file: File, maxSide = 1280, quality = 0.8): Promise<File> {
   if (!file.type.startsWith('image/')) return file;
   try {
     const bitmap = await createImageBitmap(file);
@@ -192,7 +192,9 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
       setNote('');
       onResult({ record: json.data, duplicate: Boolean(json.duplicate), counted: json.counted });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      // Never print a raw provider message: cap the length so nothing can overflow the form.
+      const text = err instanceof Error ? err.message : '';
+      setError(text && text.length <= 300 ? text : 'Something went wrong. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -333,7 +335,7 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
           {error && (
             <div role="alert" className="flex items-start gap-2.5 rounded border border-danger/50 bg-danger/10 px-3.5 py-3 text-[14px]">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-              <span>{error}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
             </div>
           )}
         </div>
