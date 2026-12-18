@@ -3,12 +3,18 @@ import { randomUUID } from 'crypto';
 import { getServerClient } from '@/lib/supabase-server';
 import {
   computeHybridUrgencyScore,
+  coordinateOnlyGeocode,
   fetchLiveGovData,
   fetchLiveReverseGeocode,
   fetchLiveWeather,
   fetchNearbyCriticalInfrastructure,
+  unavailableGovData,
+  unavailableWeather,
 } from '@/lib/live-enrichment';
 import { analyzeCivicIssueWithGemini, sanitizeCitizenNote } from '@/lib/ai-agent';
+import { AiError, friendlyAiMessage } from '@/lib/ai-errors';
+import { normalizeImage } from '@/lib/image';
+import { withCap } from '@/lib/time';
 import { resolveCharter, slaHoursFor } from '@/lib/sla-charter';
 import { buildComplaintDraft } from '@/lib/notice';
 import { LANGUAGE_NAMES } from '@/lib/languages';
@@ -21,6 +27,10 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** The platform stops the function at maxDuration (60 s). Everything below is budgeted to finish before that. */
+const REQUEST_BUDGET_MS = 54_000;
+/** The location, facility and weather lookups together may use at most this long. */
+const ENRICHMENT_CAP_MS = 8_000;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 /** Two reports of the same category within this distance are treated as the same problem. */
 const DUPLICATE_RADIUS_M = 60;
@@ -50,6 +60,7 @@ export async function POST(req: NextRequest) {
     trace.push({ step: trace.length + 1, name, source, detail, timestamp: new Date().toISOString() });
 
   const ip = clientIp(req.headers);
+  const deadlineAt = Date.now() + REQUEST_BUDGET_MS;
   const limit = rateLimit(`triage:${ip}`, 6, 10 * 60 * 1000);
   if (!limit.ok) {
     return NextResponse.json(
@@ -71,8 +82,8 @@ export async function POST(req: NextRequest) {
     if (!isFinite(latitude) || !isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
       return NextResponse.json({ error: 'Set a valid location on the map to continue.' }, { status: 400 });
     }
-    const mimeType = (imageFile.type || 'image/jpeg').toLowerCase();
-    if (!ALLOWED_IMAGE_TYPES.includes(mimeType)) {
+    const declaredType = (imageFile.type || 'image/jpeg').toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.includes(declaredType)) {
       return NextResponse.json({ error: 'Use a JPEG, PNG, WebP or HEIC photo.' }, { status: 415 });
     }
     if (imageFile.size > MAX_IMAGE_BYTES) {
@@ -84,17 +95,29 @@ export async function POST(req: NextRequest) {
     const language = LANGUAGE_NAMES.includes(requestedLanguage) ? requestedLanguage : 'English';
     const deviceId = (req.headers.get('x-device-id') || '').slice(0, 80);
 
-    const buffer = Buffer.from(await imageFile.arrayBuffer());
+    // Every photo is brought to the same shape first: upright, at most 1280 px, JPEG. Smaller and uniform
+    // requests are faster for the model, and re-encoding drops camera metadata such as GPS.
+    const original = Buffer.from(await imageFile.arrayBuffer());
+    const photo = await normalizeImage(original, declaredType);
+    const buffer = photo.buffer;
+    const mimeType = photo.mimeType;
     const base64Image = buffer.toString('base64');
 
-    // Live enrichment. Each helper handles its own failures, so none of them can break the request.
+    // Side lookups run in parallel and are capped. A slow one is replaced by a neutral fallback, so a
+    // report is never held back by a third-party service.
     const [geo, nearbyPlaces, weather] = await Promise.all([
-      fetchLiveReverseGeocode(latitude, longitude),
-      fetchNearbyCriticalInfrastructure(latitude, longitude),
-      fetchLiveWeather(latitude, longitude),
+      withCap(fetchLiveReverseGeocode(latitude, longitude), ENRICHMENT_CAP_MS, coordinateOnlyGeocode(latitude, longitude)),
+      withCap(fetchNearbyCriticalInfrastructure(latitude, longitude), ENRICHMENT_CAP_MS, []),
+      withCap(fetchLiveWeather(latitude, longitude), ENRICHMENT_CAP_MS, unavailableWeather()),
     ]);
-    const govData = await fetchLiveGovData(geo.state, geo.city);
 
+    addStep(
+      'Photo prepared',
+      'CivicPulse',
+      photo.normalized
+        ? `Resized to at most 1280 px and re-encoded as JPEG (${Math.round(original.length / 1024)} KB to ${Math.round(buffer.length / 1024)} KB). Camera metadata was removed.`
+        : `Kept the original ${Math.round(original.length / 1024)} KB file (it could not be re-encoded).`
+    );
     addStep(
       'Reverse geocode and 500 m scan',
       'OpenStreetMap (Nominatim, Overpass)',
@@ -105,11 +128,9 @@ export async function POST(req: NextRequest) {
       'Open-Meteo',
       `${weather.temperature_c} C, ${weather.precipitation_mm} mm precipitation, wind ${weather.wind_speed_kmh} km/h (${weather.weather_condition}).`
     );
-    addStep(
-      'Air-quality registry',
-      'Data.gov.in (CPCB)',
-      `${govData.total_records_fetched} station records. PM2.5: ${govData.pm25}, status: ${govData.aqi_status}.`
-    );
+
+    // Air quality only matters for pollution reports and is not part of the prompt, so it loads while Gemini works.
+    const govPromise = withCap(fetchLiveGovData(geo.state, geo.city), 20_000, unavailableGovData());
 
     const ai = await analyzeCivicIssueWithGemini({
       imageBase64: base64Image,
@@ -121,8 +142,14 @@ export async function POST(req: NextRequest) {
       state: geo.state,
       nearbyPlaces,
       weather,
-      govData,
+      deadlineAt,
     });
+    const govData = await govPromise;
+    addStep(
+      'Air-quality registry',
+      'Data.gov.in (CPCB)',
+      `${govData.total_records_fetched} station records. PM2.5: ${govData.pm25}, status: ${govData.aqi_status}.`
+    );
 
     if (!ai.is_valid_civic_issue) {
       return NextResponse.json(
@@ -262,8 +289,22 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ duplicate: false, data: inserted }, { status: 201 });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error';
-    console.error('[api/triage] failed:', message);
+    // The full detail goes to the server log. The citizen only ever sees a short, plain message.
+    if (err instanceof AiError) {
+      console.error('[api/triage] AI failure:', err.failure.kind, err.message);
+      const { message, httpStatus } = friendlyAiMessage(err.failure);
+      return NextResponse.json(
+        { error: message, code: err.failure.kind, retryAfterSec: err.failure.retryAfterSec },
+        { status: httpStatus, headers: err.failure.retryAfterSec ? { 'Retry-After': String(err.failure.retryAfterSec) } : undefined }
+      );
+    }
+    const detail = err instanceof Error ? err.message : 'Unexpected server error';
+    console.error('[api/triage] failed:', detail);
+    const message = /GEMINI_API_KEY|Supabase is not configured/i.test(detail)
+      ? 'The service is not fully set up yet. Please try again later.'
+      : detail.length > 220
+        ? 'Something went wrong while saving your report. Please try again.'
+        : detail;
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

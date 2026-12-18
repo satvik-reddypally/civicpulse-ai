@@ -9,7 +9,8 @@ export interface ReverseGeocodeResult {
 
 // Nominatim / Overpass require a real, identifying User-Agent (placeholder emails get blocked with 403).
 const UA = 'CivicPulseAI/1.0 (+https://civicpulse-ai-tau.vercel.app)';
-const TIMEOUT_MS = 7000;
+// Each side service gets a short leash: the whole enrichment stage must leave Gemini most of the time budget.
+const TIMEOUT_MS = 4000;
 
 async function fetchJson(url: string, init: RequestInit = {}): Promise<any> {
   const res = await fetch(url, {
@@ -27,6 +28,35 @@ async function fetchJson(url: string, init: RequestInit = {}): Promise<any> {
  * 1. Reverse geocoding with a fallback chain. NEVER throws:
  *    Nominatim -> Photon (OSM data) -> BigDataCloud -> raw coordinates.
  */
+export function coordinateOnlyGeocode(lat: number, lon: number): ReverseGeocodeResult {
+  return { address: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, city: 'Unknown City', state: 'India', raw: { provider: 'coordinates-only' } };
+}
+
+export function unavailableWeather(): LiveWeatherData {
+  return {
+    temperature_c: 0,
+    precipitation_mm: 0,
+    rain_mm: 0,
+    wind_speed_kmh: 0,
+    weather_code: 0,
+    weather_condition: 'Unavailable',
+    is_raining: false,
+    fetched_at: new Date().toISOString(),
+    source: 'unavailable',
+  };
+}
+
+export function unavailableGovData(): GovApiData {
+  return {
+    source: 'api.data.gov.in (unavailable)',
+    total_records_fetched: 0,
+    records: [],
+    pm25: 'N/A',
+    aqi_status: 'Monitored',
+    fetched_at: new Date().toISOString(),
+  };
+}
+
 export async function fetchLiveReverseGeocode(lat: number, lon: number): Promise<ReverseGeocodeResult> {
   const coordLabel = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 

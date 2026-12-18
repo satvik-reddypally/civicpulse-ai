@@ -38,9 +38,9 @@ export function StatusChip({ status }: { status?: string }) {
 }
 
 function exportCsv(rows: GrievanceRecord[]) {
-  const head = ['id', 'created_at', 'title', 'category', 'department', 'priority', 'urgency_score', 'sla_hours', 'status', 'resolved_at', 'supporters', 'latitude', 'longitude', 'address'];
+  const head = ['id', 'created_at', 'title', 'category', 'department', 'priority', 'urgency_score', 'sla_hours', 'status', 'resolved_at', 'department_note', 'supporters', 'latitude', 'longitude', 'address'];
   const lines = rows.map((g) =>
-    [g.id, g.created_at, g.title, g.category, g.responsible_department, g.priority_level, g.urgency_score, g.statutory_sla_hours, normalizeStatus(g.status), g.resolved_at ?? '', g.upvotes, g.latitude, g.longitude, g.address_display]
+    [g.id, g.created_at, g.title, g.category, g.responsible_department, g.priority_level, g.urgency_score, g.statutory_sla_hours, normalizeStatus(g.status), g.resolved_at ?? '', g.resolution_note ?? '', g.upvotes, g.latitude, g.longitude, g.address_display]
       .map(csvEscape)
       .join(',')
   );
@@ -207,6 +207,17 @@ export default function Ledger({ reports, visible, filters, onFilters, now, mine
                     <span className="tnum">{g.upvotes}</span>
                   </button>
                 </div>
+
+                {g.resolution_note && (
+                  <p
+                    className={`relative z-10 col-span-full rounded-[3px] border-l-4 bg-raised px-3.5 py-2.5 text-[14px] ${
+                      normalizeStatus(g.status) === 'RESOLVED' ? 'border-ok' : 'border-sign'
+                    }`}
+                  >
+                    <span className="font-semibold">Department note: </span>
+                    {g.resolution_note}
+                  </p>
+                )}
               </li>
             );
           })}

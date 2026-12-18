@@ -182,8 +182,8 @@ export default function ReportDrawer({ record, now, supported, supporting, isDem
             <Stepper record={record} />
           </div>
           {record.resolution_note && (
-            <p className="mt-4 rounded border-l-4 border-ok bg-raised px-4 py-3 text-[14px]">
-              <span className="font-semibold">Department note: </span>
+            <p className={`mt-4 rounded border-l-4 bg-raised px-4 py-3 text-[14.5px] ${normalizeStatus(record.status) === 'RESOLVED' ? 'border-ok' : 'border-sign'}`}>
+              <span className="font-semibold">Note from the department: </span>
               {record.resolution_note}
             </p>
           )}
