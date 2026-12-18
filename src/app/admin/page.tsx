@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, LoaderCircle, Lock, LogOut, Search } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, LoaderCircle, Lock, LogOut, Search } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { GrievanceRecord } from '@/types/grievance';
 import { getSla, normalizeStatus, PRIORITY_META, priorityOf, timeAgo, type Status } from '@/lib/format';
@@ -12,6 +12,10 @@ import { StatusChip } from '@/components/Ledger';
 import { Mark } from '@/components/SiteHeader';
 
 const KEY = 'cp_admin_key';
+
+const NOTE_COLUMNS_SQL = `alter table public.grievances add column if not exists resolution_note text;
+alter table public.grievances add column if not exists resolved_at timestamptz;
+notify pgrst, 'reload schema';`;
 type Tab = 'action' | 'resolved' | 'all';
 
 const input =
@@ -27,7 +31,10 @@ export default function AdminPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [reports, setReports] = useState<GrievanceRecord[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [feedback, setFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const [noteColumns, setNoteColumns] = useState<boolean | null>(null);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [tab, setTab] = useState<Tab>('action');
   const [q, setQ] = useState('');
 
@@ -47,6 +54,11 @@ export default function AdminPage() {
     if (data) setReports(data as GrievanceRecord[]);
   }, []);
 
+  const say = useCallback((ok: boolean, text: string) => {
+    setToast({ ok, text });
+    window.setTimeout(() => setToast(null), ok ? 4000 : 9000);
+  }, []);
+
   const signIn = useCallback(
     async (k: string) => {
       setError(null);
@@ -54,6 +66,8 @@ export default function AdminPage() {
       try {
         const out = await call(k, { verify: true });
         setCanWrite(Boolean(out.canWrite));
+        setNoteColumns(out.noteColumns !== false);
+        setSchemaError(out.schemaError ?? null);
         setAuthed(true);
         sessionStorage.setItem(KEY, k);
         load();
@@ -87,7 +101,6 @@ export default function AdminPage() {
 
   const update = async (g: GrievanceRecord, status: Status, label: string) => {
     setBusy(g.id + label);
-    setFeedback((f) => ({ ...f, [g.id]: { ok: true, text: '' } }));
     try {
       const out = await call(key, { id: g.id, status, note: noteFor(g) });
       setReports((prev) => prev.map((r) => (r.id === g.id ? { ...r, ...out.grievance } : r)));
@@ -96,17 +109,27 @@ export default function AdminPage() {
         delete copy[g.id];
         return copy;
       });
-      setFeedback((f) => ({
-        ...f,
-        [g.id]:
-          out.noteSaved === false
-            ? { ok: false, text: 'The status was updated, but the note could not be saved. Run supabase/migrations/001_harden_existing.sql to add the note columns.' }
-            : { ok: true, text: out.noteSaved ? 'Saved. The note is now public on the ledger and the report page.' : 'Saved.' },
-      }));
+      if (out.noteSaved === false) {
+        setNoteColumns(false);
+        setSchemaError(out.noteError ?? null);
+        say(false, 'The status was updated, but the note was not saved. See the setup box at the top of this page.');
+      } else {
+        say(true, out.noteSaved ? 'Saved. The note is now public on the ledger and the report page.' : 'Saved.');
+      }
     } catch (e) {
-      setFeedback((f) => ({ ...f, [g.id]: { ok: false, text: e instanceof Error ? e.message : 'Update failed.' } }));
+      say(false, e instanceof Error ? e.message : 'Update failed.');
     } finally {
       setBusy(null);
+    }
+  };
+
+  const copySql = async () => {
+    try {
+      await navigator.clipboard.writeText(NOTE_COLUMNS_SQL);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard unavailable: the SQL is visible to select by hand */
     }
   };
 
@@ -220,6 +243,22 @@ export default function AdminPage() {
             </p>
           )}
 
+          {noteColumns === false && (
+            <div role="alert" className="mt-6 rounded-md border border-warn/60 bg-warn/10 p-5">
+              <p className="text-[16px] font-semibold">Public notes cannot be saved yet</p>
+              <p className="mt-1 max-w-[80ch] text-[14.5px]">
+                The database is missing the columns that store notes, or it is still using an old copy of its schema. In Supabase, open <strong>SQL Editor</strong>, run the lines below once, then reload this page.
+              </p>
+              <pre className="mt-3 overflow-x-auto rounded border border-line bg-surface p-4 text-[13px] leading-relaxed">{NOTE_COLUMNS_SQL}</pre>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={copySql} className="flex items-center gap-2 rounded border border-line bg-surface px-3.5 py-2 text-[14px] font-semibold hover:bg-raised">
+                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {copied ? 'Copied' : 'Copy SQL'}
+                </button>
+                {schemaError && <span className="text-[13px] text-muted [overflow-wrap:anywhere]">The database said: {schemaError}</span>}
+              </div>
+            </div>
+          )}
+
           <dl className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
             {[
               { label: 'Waiting for action', value: stats.needsAction, tone: '' },
@@ -255,34 +294,36 @@ export default function AdminPage() {
               <p className="mt-1 text-[15px] text-muted">{tab === 'action' ? 'Every report has been resolved. New reports will appear here.' : 'Try another tab or clear the search.'}</p>
             </div>
           ) : (
-            <ul className="mt-6 grid gap-6 xl:grid-cols-2">
+            <ul className="mt-6 grid gap-x-6 gap-y-6 xl:grid-cols-2">
               {visible.map((g) => {
                 const status = normalizeStatus(g.status);
                 const p = priorityOf(g);
-                const fb = feedback[g.id];
                 const isBusy = (label: string) => busy === g.id + label;
                 const disabled = !canWrite || busy !== null;
                 return (
-                  <li key={g.id} className="overflow-hidden rounded-md border border-line bg-surface">
+                  // Each card spans two rows of the list's grid and shares them (subgrid), so the details
+                  // and the note areas line up across neighbouring cards whatever their content length.
+                  <li key={g.id} className="row-span-2 grid grid-rows-subgrid gap-y-0 overflow-hidden rounded-md border border-line bg-surface">
                     <div className="grid sm:grid-cols-[220px_minmax(0,1fr)]">
-                      <Thumb src={g.image_url} category={g.category} alt={`Photo: ${g.title}`} className="h-52 w-full sm:h-full sm:min-h-[240px]" />
-                      <div className="space-y-3 p-5">
-                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-                          <h2 className="font-display text-xl font-bold leading-snug">{g.title}</h2>
+                      <Thumb src={g.image_url} category={g.category} alt={`Photo: ${g.title}`} className="h-52 w-full sm:h-full sm:min-h-[260px]" />
+                      <div className="flex min-w-0 flex-col gap-2.5 p-5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                           <StatusChip status={g.status} />
+                          <span className="text-[13.5px] text-muted">Reported {timeAgo(g.created_at, now)}</span>
                         </div>
+                        <h2 className="font-display text-xl font-bold leading-snug">{g.title}</h2>
                         <p className="text-[14.5px]"><span className="text-muted">Department: </span><span className="font-semibold">{g.responsible_department}</span></p>
                         <p className="text-[14px] text-muted">{g.address_display}</p>
                         <p className="text-[14px]">
                           <span className="font-semibold" style={{ color: PRIORITY_META[p].color }}>{PRIORITY_META[p].label} priority</span>
-                          <span className="text-muted"> · urgency {g.urgency_score} · {g.category} · reported {timeAgo(g.created_at, now)}</span>
+                          <span className="text-muted"> · urgency {g.urgency_score} · {g.category}</span>
                         </p>
-                        <SlaClock record={g} now={now} />
+                        <div className="mt-auto pt-2"><SlaClock record={g} now={now} /></div>
                       </div>
                     </div>
 
-                    <div className="space-y-3 border-t border-line p-5">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex flex-col gap-3 border-t border-line p-5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                         <label htmlFor={`n-${g.id}`} className="text-[15px] font-semibold">Public note</label>
                         <span className="text-[13px] text-muted">Shown to everyone on the ledger and the report page</span>
                       </div>
@@ -290,12 +331,12 @@ export default function AdminPage() {
                         id={`n-${g.id}`}
                         rows={3}
                         maxLength={500}
-                        className={input}
+                        className={`${input} resize-y`}
                         placeholder="For example: Repair crew assigned, work expected to finish by Friday."
                         value={noteFor(g)}
                         onChange={(e) => setNotes((n) => ({ ...n, [g.id]: e.target.value }))}
                       />
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="mt-auto flex flex-wrap items-center gap-2.5">
                         {status === 'OPEN' && (
                           <button type="button" disabled={disabled} onClick={() => update(g, 'IN_PROGRESS', 'review')} className="flex items-center gap-2 rounded border border-sign px-4 py-2.5 text-[15px] font-semibold text-sign hover:bg-raised disabled:opacity-50">
                             {isBusy('review') && <LoaderCircle className="h-4 w-4 animate-spin" />} Mark under review
@@ -318,9 +359,6 @@ export default function AdminPage() {
                           View public page <ArrowUpRight className="h-4 w-4" />
                         </a>
                       </div>
-                      {fb?.text && (
-                        <p role="status" className={`rounded px-3.5 py-2.5 text-[14px] ${fb.ok ? 'bg-ok/10 text-ok' : 'bg-warn/10 text-warn'}`}>{fb.text}</p>
-                      )}
                     </div>
                   </li>
                 );
@@ -328,6 +366,17 @@ export default function AdminPage() {
             </ul>
           )}
         </main>
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 left-1/2 z-50 w-[min(92vw,520px)] -translate-x-1/2 rounded border px-4 py-3 text-[14.5px] shadow-lg ${
+            toast.ok ? 'border-ink bg-ink text-paper' : 'border-warn bg-surface text-ink'
+          }`}
+        >
+          {toast.text}
+        </div>
       )}
     </div>
   );

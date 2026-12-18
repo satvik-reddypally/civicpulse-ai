@@ -29,6 +29,9 @@ export default function SiteHeader({ dark, onToggleTheme }: { dark: boolean; onT
         </nav>
 
         <div className="flex items-center gap-2">
+          <a href="/admin" className="hidden whitespace-nowrap rounded px-2.5 py-2 text-[14px] font-medium text-muted hover:text-ink lg:block">
+            Officer login
+          </a>
           <button
             type="button"
             onClick={onToggleTheme}
