@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Crosshair, LoaderCircle, Mic, TriangleAlert } from 'lucide-react';
+import { Camera, Crosshair, ImagePlus, LoaderCircle, Mic, TriangleAlert } from 'lucide-react';
 import type { GrievanceRecord } from '@/types/grievance';
 import { LANGUAGES, languageTag } from '@/lib/languages';
 import { getDeviceId } from '@/lib/device';
@@ -69,6 +69,7 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
   const [voiceLang, setVoiceLang] = useState('English');
   const [listening, setListening] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +79,7 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
 
   const onPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = '';
     if (!f) return;
     if (preview) URL.revokeObjectURL(preview);
     setFile(f);
@@ -225,13 +227,23 @@ export default function ReportPanel({ lat, lon, onLocate, onResult, mapSlot }: P
               </>
             ) : (
               <span className="flex flex-col items-center gap-2 p-5">
-                <Camera className="h-7 w-7 text-sign" strokeWidth={1.75} />
-                <span className="text-[15px] font-semibold">Tap to take or upload a photo</span>
-                <span className="max-w-[28ch] text-[13px] text-muted">A clear shot of a pothole, garbage pile, leak or broken light.</span>
+                <ImagePlus className="h-7 w-7 text-sign" strokeWidth={1.75} />
+                <span className="text-[15px] font-semibold">Choose or upload a photo</span>
+                <span className="max-w-[30ch] text-[13px] text-muted">From your gallery or files. A clear shot of a pothole, garbage pile, leak or broken light works best.</span>
               </span>
             )}
-            <input id="photo" type="file" accept="image/*" capture="environment" onChange={onPhoto} className="sr-only" />
+            <input id="photo" type="file" accept="image/*" onChange={onPhoto} className="sr-only" />
           </label>
+
+          {/* A second input that opens the camera directly. Shown on touch devices only. */}
+          <input ref={cameraRef} id="photo-camera" type="file" accept="image/*" capture="environment" onChange={onPhoto} className="sr-only" tabIndex={-1} aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => cameraRef.current?.click()}
+            className="mt-3 hidden min-h-11 w-full items-center justify-center gap-2 rounded border border-line bg-surface px-4 py-2.5 text-[15px] font-semibold hover:border-sign pointer-coarse:flex"
+          >
+            <Camera className="h-5 w-5 text-sign" strokeWidth={1.75} /> Take a photo now
+          </button>
         </div>
       </div>
 
